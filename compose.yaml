@@ -1,4 +1,9 @@
-# Celestial Classifier — multi-container application
+# Celestial Classifier — Fullstack Multi-Container Application (HW4)
+# Runs 3 separate services:
+#   1. db       (PostgreSQL 16)
+#   2. backend  (FastAPI + SQLAlchemy 2.0 + JWT Auth)
+#   3. frontend (React + Vite SPA served by Nginx with /api reverse proxy)
+#
 # Start everything with:  docker compose up --build
 # All credentials come from the git-ignored `.env` file (see `.env.example`).
 
@@ -6,7 +11,7 @@ name: celestial-classifier
 
 services:
   # ---------------------------------------------------------------------------
-  # PostgreSQL — stores categories and every classification (incl. the image)
+  # 1. PostgreSQL — relational DB with 1:1, 1:N, and M:N entities (>= 10 rows each)
   # ---------------------------------------------------------------------------
   db:
     image: postgres:16-alpine
@@ -19,11 +24,11 @@ services:
     volumes:
       # Named volume -> data survives `docker compose down` / container re-creation
       - pgdata:/var/lib/postgresql/data
-      # Schema + seed data, executed only when the volume is empty (first start)
+      # Schema + seed data, executed automatically when the volume is empty
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     networks:
       - celestial-net
-    # No host port published: the database is reachable only from the internal network.
+    # No host port published: reachable only inside celestial-net.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -32,7 +37,7 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # FastAPI backend — REST API + static web UI, talks to Gemini and PostgreSQL
+  # 2. FastAPI Backend — JWT Auth + Full CRUD REST API
   # ---------------------------------------------------------------------------
   backend:
     build:
@@ -44,13 +49,18 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
-      # Database connection (service name `db` is resolved by Docker's DNS)
+      # Database connection (service name `db` resolved by Docker DNS)
       DB_HOST: db
       DB_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-      # Application configuration
+      # JWT & CORS configuration
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-celestial-jwt-secret-change-in-production-32bytes}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000}
+      # Classifier configuration
       CLASSIFIER_MODE: ${CLASSIFIER_MODE:-auto}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
@@ -60,6 +70,24 @@ services:
       db:
         condition: service_healthy
         restart: true
+    networks:
+      - celestial-net
+
+  # ---------------------------------------------------------------------------
+  # 3. React + Vite Frontend — SPA served by Nginx (reverse-proxies /api -> backend)
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: celestial-classifier-frontend:latest
+    container_name: celestial-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
     networks:
       - celestial-net
 

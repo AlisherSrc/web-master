@@ -24,6 +24,10 @@ htmlcov/
 pgdata/
 data/
 
+# --- Frontend / Node ---
+node_modules/
+frontend/dist/
+
 # --- Editors / OS ---
 .vscode/
 .idea/
